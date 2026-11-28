@@ -116,7 +116,10 @@ export const Header: React.FC<HeaderProps> = ({
             {piConnected ? (
               <>
                 {kycVerified && <ShieldCheck className="w-4 h-4 text-[#22C55E] shrink-0" />}
-                <span className="max-w-[110px] truncate">@{username}</span>
+                <span className="max-w-[96px] sm:max-w-[110px] truncate">@{username}</span>
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#22C55E]/20 text-[#22C55E] text-[9px] sm:text-[10px] font-bold tracking-wide shrink-0">
+                  PI VERIFIED TESTNET
+                </span>
               </>
             ) : connectingPi ? (
               <>

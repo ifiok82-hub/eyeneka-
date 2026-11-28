@@ -2,11 +2,16 @@ import React, { useState } from "react";
 import { AlertCircle, CheckCircle2, ExternalLink, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
 import {
   PI_CANCELLED_MESSAGE,
+  PI_FRESH_PAYMENT_404_MESSAGE,
   PI_POPUP_TIMEOUT_MESSAGE,
   PI_SDK_NOT_FOUND_MESSAGE,
   PiPaymentCancelledError,
   PiPaymentReceipt,
+  authenticateWithPiSdk,
+  clearStoredPaymentId,
+  initPiSdk,
   isPiBrowserAvailable,
+  isPiConnectedSession,
   payUserToApp,
 } from "../lib/piSdk";
 
@@ -58,22 +63,35 @@ export const Footer: React.FC<FooterProps> = ({
   };
 
   const handleTestPayment = async () => {
+    // Clear old paymentId from state and localStorage FIRST
+    clearStoredPaymentId();
     setErrorMsg(null);
     setHelperNotice(null);
     setReceipt(null);
 
+    // Check ONLY: (1) window.Pi exists, (2) Pi.init(2.0) succeeded, (3) Pi.authenticate(["username","payments"])
     if (!isPiBrowserAvailable()) {
       setErrorMsg(PI_SDK_NOT_FOUND_MESSAGE);
       setStatus("error");
       return;
     }
 
-    if (!piConnected) {
+    const sdkReady = await initPiSdk();
+    if (!sdkReady) {
+      setErrorMsg(PI_SDK_NOT_FOUND_MESSAGE);
+      setStatus("error");
+      return;
+    }
+
+    if (!piConnected || !isPiConnectedSession()) {
       setStatus("connecting");
       try {
         const authRes = onEnsureConnected
           ? await onEnsureConnected()
-          : { connected: false, error: PI_POPUP_TIMEOUT_MESSAGE };
+          : await authenticateWithPiSdk().then((res) => ({
+              connected: res.success,
+              error: res.error,
+            }));
 
         if (!authRes.connected) {
           setErrorMsg(authRes.error || PI_POPUP_TIMEOUT_MESSAGE);
@@ -104,6 +122,7 @@ export const Footer: React.FC<FooterProps> = ({
         onTestPaymentComplete?.(result);
       }
     } catch (err: unknown) {
+      clearStoredPaymentId();
       if (err instanceof PiPaymentCancelledError) {
         setStatus("cancelled");
         return;
@@ -114,12 +133,24 @@ export const Footer: React.FC<FooterProps> = ({
           : typeof err === "string"
           ? err
           : "Unknown Pi SDK error";
-      setErrorMsg(realError);
+      if (realError.includes("404") || realError.includes("No payment found")) {
+        setReceipt(null);
+        setErrorMsg(PI_FRESH_PAYMENT_404_MESSAGE);
+      } else {
+        setErrorMsg(realError);
+      }
       setStatus("error");
     }
   };
 
   const formatErrorBanner = (msg: string) => {
+    if (
+      msg === PI_FRESH_PAYMENT_404_MESSAGE ||
+      msg.includes("404") ||
+      msg.includes("No payment found")
+    ) {
+      return PI_FRESH_PAYMENT_404_MESSAGE;
+    }
     if (
       msg === PI_SDK_NOT_FOUND_MESSAGE ||
       msg === PI_POPUP_TIMEOUT_MESSAGE ||

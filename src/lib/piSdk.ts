@@ -7,11 +7,39 @@ export const PI_BROWSER_REQUIRED_MESSAGE = PI_SDK_NOT_FOUND_MESSAGE;
 export const PI_CANCELLED_MESSAGE = "Payment cancelled. No Pi was taken.";
 export const PI_POPUP_TIMEOUT_MESSAGE =
   "Pi popup did not appear. Open Eyeneka via its Pi address https://eyenekaurr8852.pinet.com in Pi Browser (not vercel.app), log into Pi, unlock Pi Wallet, then tap Connect Pi.";
+export const PI_FRESH_PAYMENT_404_MESSAGE =
+  "Tap Footer button again for fresh payment";
+
+const APP_STUDIO_LOGIN_URL =
+  "https://backend.appstudio-u7cm9zhmha0ruwv8.piappengine.com/pi/auth/v1/login";
+const APP_STUDIO_TIMEOUT_MS = 5000;
+const PAYMENT_ID_STORAGE_KEYS = [
+  "eyeneka_last_payment_id",
+  "eyeneka_pending_payment_id",
+  "pi_payment_id",
+  "lastPaymentId",
+];
 
 export class PiPaymentCancelledError extends Error {
   constructor(message = PI_CANCELLED_MESSAGE) {
     super(message);
     this.name = "PiPaymentCancelledError";
+  }
+}
+
+export function clearStoredPaymentId(): void {
+  if (typeof window === "undefined") return;
+  for (const key of PAYMENT_ID_STORAGE_KEYS) {
+    try {
+      window.localStorage?.removeItem(key);
+    } catch {
+      // Ignore storage errors
+    }
+    try {
+      window.sessionStorage?.removeItem(key);
+    } catch {
+      // Ignore storage errors
+    }
   }
 }
 
@@ -304,14 +332,52 @@ function formatServerFailure(
   return `${prefix}: ${piStatus} - ${errMsg}`;
 }
 
+async function verifyAppStudioLoginNonBlocking(accessToken: string): Promise<void> {
+  if (!accessToken) return;
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), APP_STUDIO_TIMEOUT_MS) : null;
+  try {
+    const response = await fetch(APP_STUDIO_LOGIN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessToken }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!response.ok) {
+      console.log("AppStudio auth failed");
+      return;
+    }
+    const data = (await response.json().catch(() => ({}))) as {
+      user?: { uid?: unknown; username?: unknown };
+    };
+    const appStudioUid = typeof data.user?.uid === "string" ? data.user.uid.trim() : "";
+    const appStudioUsername =
+      typeof data.user?.username === "string"
+        ? data.user.username.trim().replace(/^@/, "")
+        : "";
+    if (appStudioUid || appStudioUsername) {
+      inMemoryUser = {
+        uid: appStudioUid || inMemoryUser?.uid || "pending-verify",
+        username: appStudioUsername || inMemoryUser?.username || "Pioneer",
+      };
+    }
+  } catch {
+    console.log("AppStudio auth failed");
+  } finally {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+    }
+  }
+}
+
 async function exchangeAccessTokenForSession(accessToken: string): Promise<{
   sessionToken: string;
   user: { uid: string; username: string };
 }> {
   const res = await withTimeout(
-    postJsonWithDetails("/api/pi/login", { accessToken }),
-    15000,
-    () => new Error("Server /api/pi/login verification timed out after 15s.")
+    postJsonWithDetails("/api/pi/login", { accessToken }, null, APP_STUDIO_TIMEOUT_MS),
+    APP_STUDIO_TIMEOUT_MS,
+    () => new Error("Server /api/pi/login verification timed out after 5s.")
   );
   const userObj = res.data.user as { uid?: unknown; username?: unknown } | undefined;
   const sessionToken = typeof res.data.sessionToken === "string" ? res.data.sessionToken : "";
@@ -401,23 +467,6 @@ export async function resumeIncompletePayments(): Promise<number> {
   }
 
   let resumed = 0;
-  if (
-    isRealPiBrowserEnvironment() &&
-    typeof window.Pi.getIncompletePayments === "function"
-  ) {
-    try {
-      const pending = await window.Pi.getIncompletePayments();
-      if (Array.isArray(pending)) {
-        for (const p of pending) {
-          void handleIncompletePayment(p);
-          resumed += 1;
-        }
-      }
-    } catch {
-      // Ignore if Pi Browser session is not yet authenticated
-    }
-  }
-
   try {
     const res = await fetch("/api/pi/incomplete", { method: "POST" });
     if (res.ok) {
@@ -509,15 +558,17 @@ export async function authenticateWithPiSdk(options?: {
         username: sdkUsername || "Pioneer",
       };
 
-      // Run /api/pi/login verification in the background AFTER Pi.authenticate succeeds
+      // Fire-and-forget App Studio & backend login verification AFTER Pi.authenticate succeeds.
+      // Never block Pi.createPayment or show red error boxes if App Studio fails.
       if (accessToken) {
+        void verifyAppStudioLoginNonBlocking(accessToken);
         void exchangeAccessTokenForSession(accessToken)
           .then((verified) => {
             inMemoryUser = verified.user;
             console.log("[EYENEKA Pi] Background session verified for:", verified.user.username);
           })
-          .catch((bgErr) => {
-            console.log("[EYENEKA Pi] Background /api/pi/login note:", bgErr);
+          .catch(() => {
+            console.log("AppStudio auth failed");
           });
       }
 
@@ -575,9 +626,11 @@ export async function executePiPayment(
     throw new Error(authAttempt.error || PI_SIGNIN_ERROR_MESSAGE);
   }
 
+  clearStoredPaymentId();
+
   if (incompleteHandlingInFlight) {
-    await withTimeout(incompleteHandlingInFlight, 8000, () => new Error("Incomplete cleanup wait")).catch(() => {
-      // Proceed even if cleanup took longer than 8s
+    await withTimeout(incompleteHandlingInFlight, 4000, () => new Error("Incomplete cleanup wait")).catch(() => {
+      // Proceed even if cleanup took longer than 4s
     });
   }
 
@@ -661,7 +714,6 @@ export async function executePiPayment(
             try {
               const res = await postJsonWithDetails("/api/pi/approve", {
                 paymentId,
-                clientApproveStartMs: approveStartMs,
               });
               console.log("[EYENEKA Pi] /api/pi/approve response:", {
                 paymentIdPrefix: idPrefix,
@@ -671,6 +723,13 @@ export async function executePiPayment(
               });
               if (!res.ok || res.data.ok === false) {
                 approvedOrInFlightPaymentIds.delete(paymentId);
+                clearStoredPaymentId();
+                const piStatus =
+                  typeof res.data.piStatus === "number" ? res.data.piStatus : res.status;
+                if (piStatus === 404) {
+                  failOnce(new Error(PI_FRESH_PAYMENT_404_MESSAGE));
+                  return;
+                }
                 failOnce(
                   new Error(
                     formatServerFailure(
@@ -683,6 +742,7 @@ export async function executePiPayment(
               }
             } catch (err: unknown) {
               approvedOrInFlightPaymentIds.delete(paymentId);
+              clearStoredPaymentId();
               console.log("[EYENEKA Pi] /api/pi/approve network error:", {
                 paymentIdPrefix: idPrefix,
                 err,
@@ -719,6 +779,13 @@ export async function executePiPayment(
               });
               if (!res.ok || res.data.ok === false) {
                 completedOrInFlightPaymentIds.delete(paymentId);
+                clearStoredPaymentId();
+                const piStatus =
+                  typeof res.data.piStatus === "number" ? res.data.piStatus : res.status;
+                if (piStatus === 404) {
+                  failOnce(new Error(PI_FRESH_PAYMENT_404_MESSAGE));
+                  return;
+                }
                 failOnce(
                   new Error(
                     formatServerFailure(
@@ -730,6 +797,7 @@ export async function executePiPayment(
                 );
                 return;
               }
+              clearStoredPaymentId();
               onStatusChange?.("Payment Complete");
               if (!settled) {
                 settled = true;
@@ -745,6 +813,7 @@ export async function executePiPayment(
               }
             } catch (err: unknown) {
               completedOrInFlightPaymentIds.delete(paymentId);
+              clearStoredPaymentId();
               console.log("[EYENEKA Pi] /api/pi/complete network error:", {
                 paymentIdPrefix: idPrefix,
                 err,
@@ -780,6 +849,7 @@ export async function executePiPayment(
 export async function payUserToApp(
   onStatusChange?: (statusText: string) => void
 ): Promise<PiPaymentReceipt> {
+  clearStoredPaymentId();
   return await executePiPayment(
     {
       amount: 1,
