@@ -9,6 +9,7 @@ import {
   PiPaymentReceipt,
   authenticateWithPiSdk,
   clearStoredPaymentId,
+  getLastInitError,
   initPiSdk,
   isPiBrowserAvailable,
   isPiConnectedSession,
@@ -29,13 +30,15 @@ export const Footer: React.FC<FooterProps> = ({
   const [status, setStatus] = useState<
     "idle" | "connecting" | "waiting" | "success" | "cancelled" | "error"
   >("idle");
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [helperNotice, setHelperNotice] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<PiPaymentReceipt | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const isBusy = status === "connecting" || status === "waiting";
+  const isAuthenticated = Boolean(piConnected && isPiConnectedSession());
+  const isBusy = isAuthenticating || status === "connecting" || status === "waiting";
 
-  const handleRetryConnect = async () => {
+  const runConnectPiFirst = async (fresh = false) => {
     setErrorMsg(null);
     setHelperNotice(null);
     if (!isPiBrowserAvailable()) {
@@ -43,11 +46,26 @@ export const Footer: React.FC<FooterProps> = ({
       setStatus("error");
       return;
     }
+
+    const sdkReady = await initPiSdk();
+    if (!sdkReady) {
+      setErrorMsg(getLastInitError() || PI_SDK_NOT_FOUND_MESSAGE);
+      setStatus("error");
+      return;
+    }
+
+    setIsAuthenticating(true);
     setStatus("connecting");
     try {
       const authRes = onEnsureConnected
-        ? await onEnsureConnected({ fresh: true })
-        : { connected: false, error: PI_POPUP_TIMEOUT_MESSAGE };
+        ? await onEnsureConnected({ fresh })
+        : await (fresh ? authenticateWithPiSdk({ fresh: true }) : authenticateWithPiSdk()).then(
+            (res) => ({
+              connected: res.success,
+              error: res.error,
+            })
+          );
+
       if (authRes.connected) {
         setStatus("idle");
         setHelperNotice("Connected! Tap Pi Testnet Payment to open Pi Wallet.");
@@ -59,7 +77,13 @@ export const Footer: React.FC<FooterProps> = ({
       const realError = err instanceof Error && err.message ? err.message : PI_POPUP_TIMEOUT_MESSAGE;
       setErrorMsg(realError);
       setStatus("error");
+    } finally {
+      setIsAuthenticating(false);
     }
+  };
+
+  const handleRetryConnect = async () => {
+    await runConnectPiFirst(true);
   };
 
   const handleTestPayment = async () => {
@@ -68,6 +92,10 @@ export const Footer: React.FC<FooterProps> = ({
     setErrorMsg(null);
     setHelperNotice(null);
     setReceipt(null);
+
+    if (isAuthenticating) {
+      return;
+    }
 
     // Check ONLY: (1) window.Pi exists, (2) Pi.init(2.0) succeeded, (3) Pi.authenticate(["username","payments"])
     if (!isPiBrowserAvailable()) {
@@ -78,33 +106,16 @@ export const Footer: React.FC<FooterProps> = ({
 
     const sdkReady = await initPiSdk();
     if (!sdkReady) {
-      setErrorMsg(PI_SDK_NOT_FOUND_MESSAGE);
+      setErrorMsg(getLastInitError() || PI_SDK_NOT_FOUND_MESSAGE);
       setStatus("error");
       return;
     }
 
-    if (!piConnected || !isPiConnectedSession()) {
-      setStatus("connecting");
-      try {
-        const authRes = onEnsureConnected
-          ? await onEnsureConnected()
-          : await authenticateWithPiSdk().then((res) => ({
-              connected: res.success,
-              error: res.error,
-            }));
-
-        if (!authRes.connected) {
-          setErrorMsg(authRes.error || PI_POPUP_TIMEOUT_MESSAGE);
-          setStatus("error");
-          return;
-        }
-      } catch (err: unknown) {
-        const realError =
-          err instanceof Error && err.message ? err.message : PI_POPUP_TIMEOUT_MESSAGE;
-        setErrorMsg(realError);
-        setStatus("error");
-        return;
-      }
+    // Split flow: MUST NOT call Pi.createPayment if not already authenticated.
+    // Force Popup 1 (Pi.authenticate) first and wait for @username before allowing Popup 2 (Wallet).
+    if (!isAuthenticated) {
+      await runConnectPiFirst(false);
+      return;
     }
 
     setStatus("waiting");
@@ -156,7 +167,8 @@ export const Footer: React.FC<FooterProps> = ({
       msg === PI_POPUP_TIMEOUT_MESSAGE ||
       msg.startsWith("Pi popup did not appear.") ||
       msg.startsWith("Pi login timed out.") ||
-      msg.startsWith("Open via Pi App")
+      msg.startsWith("Pi.init") ||
+      msg.startsWith("Open via Pi")
     ) {
       return msg;
     }
@@ -193,7 +205,7 @@ export const Footer: React.FC<FooterProps> = ({
                 : "bg-[#FFC800] text-[#050507] hover:bg-[#eab800]"
             }`}
           >
-            {status === "connecting" ? (
+            {isAuthenticating || status === "connecting" ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                 <span>Connecting...</span>
@@ -228,7 +240,13 @@ export const Footer: React.FC<FooterProps> = ({
             )}
           </button>
 
-          {status === "error" && !piConnected && isPiBrowserAvailable() && (
+          {!isAuthenticated && !isAuthenticating && status !== "error" && (
+            <p className="text-xs font-semibold text-[#FFC800]">
+              Tap Connect Pi first
+            </p>
+          )}
+
+          {status === "error" && !isAuthenticated && isPiBrowserAvailable() && (
             <button
               type="button"
               onClick={handleRetryConnect}

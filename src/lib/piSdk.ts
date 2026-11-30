@@ -2,11 +2,12 @@ export const PI_OAUTH_CLIENT_ID = "xWHNaUUWdRg4mpkSUSlfh0NGvLF1iOrcEDivLTC";
 export const PI_APP_REDIRECT_URL = "https://eyeneka.vercel.app/";
 export const PI_AUTH_SCOPES: ["username", "payments"] = ["username", "payments"];
 export const PI_SIGNIN_ERROR_MESSAGE = "Pi Sign-In failed. Try again in Pi Browser.";
-export const PI_SDK_NOT_FOUND_MESSAGE = "Open via Pi App address in Pi Browser";
+export const PI_SDK_NOT_FOUND_MESSAGE =
+  "Open via Pi address https://eyenekaurr8852.pinet.com in Pi Browser - Pi SDK not found";
 export const PI_BROWSER_REQUIRED_MESSAGE = PI_SDK_NOT_FOUND_MESSAGE;
 export const PI_CANCELLED_MESSAGE = "Payment cancelled. No Pi was taken.";
 export const PI_POPUP_TIMEOUT_MESSAGE =
-  "Pi popup did not appear. Open Eyeneka via its Pi address https://eyenekaurr8852.pinet.com in Pi Browser (not vercel.app), log into Pi, unlock Pi Wallet, then tap Connect Pi.";
+  "Pi popup did not appear. Open via pinet.com, log into Pi, unlock Wallet, tap Connect Pi, tap Allow, then try again.";
 export const PI_FRESH_PAYMENT_404_MESSAGE =
   "Tap Footer button again for fresh payment";
 
@@ -193,12 +194,12 @@ function isPreviewOrLocalHost(): boolean {
 export async function initPiSdk(): Promise<boolean> {
   if (typeof window === "undefined" || !window.Pi) {
     lastInitError = PI_SDK_NOT_FOUND_MESSAGE;
-    console.log("[EYENEKA Pi] Pi.init skipped: window.Pi undefined");
+    console.log("[EYENEKA Pi] Pi.init result: window.Pi undefined");
     return false;
   }
   if (isPreviewOrLocalHost() && !isRealPiBrowserEnvironment()) {
     lastInitError = PI_SDK_NOT_FOUND_MESSAGE;
-    console.log("[EYENEKA Pi] Preview host outside Pi Browser; skipping Pi.init");
+    console.log("[EYENEKA Pi] Pi.init skipped on preview host outside Pi Browser");
     return false;
   }
   if (alreadyInit) {
@@ -225,7 +226,7 @@ export async function initPiSdk(): Promise<boolean> {
     } catch (err) {
       const msg = err instanceof Error && err.message ? err.message : String(err);
       lastInitError = msg;
-      console.log("[EYENEKA Pi] Pi.init skipped/unavailable:", msg);
+      console.log("[EYENEKA Pi] Pi.init result: error", msg);
       return false;
     } finally {
       initInFlight = null;
@@ -620,10 +621,18 @@ export async function executePiPayment(
     throw new Error(lastInitError || PI_SDK_NOT_FOUND_MESSAGE);
   }
 
-  onStatusChange?.("Connecting...");
-  const authAttempt = await authenticateWithPiSdk();
-  if (!authAttempt.success || !authAttempt.result) {
-    throw new Error(authAttempt.error || PI_SIGNIN_ERROR_MESSAGE);
+  if (authInFlight) {
+    onStatusChange?.("Connecting...");
+    const pendingAuth = await authInFlight;
+    if (!pendingAuth.success || !pendingAuth.result) {
+      throw new Error(pendingAuth.error || PI_POPUP_TIMEOUT_MESSAGE);
+    }
+  } else if (!isPiConnectedSession()) {
+    onStatusChange?.("Connecting...");
+    const authAttempt = await authenticateWithPiSdk();
+    if (!authAttempt.success || !authAttempt.result) {
+      throw new Error(authAttempt.error || PI_POPUP_TIMEOUT_MESSAGE);
+    }
   }
 
   clearStoredPaymentId();
