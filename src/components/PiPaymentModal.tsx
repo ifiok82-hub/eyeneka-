@@ -4,9 +4,12 @@ import { PendingPiPayment } from "../types";
 import {
   PI_BROWSER_REQUIRED_MESSAGE,
   PI_CANCELLED_MESSAGE,
+  PI_FRESH_PAYMENT_404_MESSAGE,
   PI_POPUP_TIMEOUT_MESSAGE,
   PiPaymentCancelledError,
+  clearStoredPaymentId,
   executePiPayment,
+  initPiSdk,
   isPiBrowserAvailable,
   retryConnectPi,
 } from "../lib/piSdk";
@@ -77,6 +80,7 @@ export const PiPaymentModal: React.FC<PiPaymentModalProps> = ({
   };
 
   const handleConfirm = async () => {
+    clearStoredPaymentId();
     if (!inPiBrowser) {
       setError(PI_BROWSER_REQUIRED_MESSAGE);
       return;
@@ -87,6 +91,13 @@ export const PiPaymentModal: React.FC<PiPaymentModalProps> = ({
     setCancelledNotice(null);
 
     try {
+      const sdkReady = await initPiSdk();
+      if (!sdkReady) {
+        setStatusMessage(null);
+        setError(PI_BROWSER_REQUIRED_MESSAGE);
+        return;
+      }
+
       if (!piConnected && onEnsureConnected) {
         setStatusMessage("Connecting...");
         const authRes = await onEnsureConnected();
@@ -124,12 +135,18 @@ export const PiPaymentModal: React.FC<PiPaymentModalProps> = ({
         });
       }
     } catch (err: unknown) {
+      clearStoredPaymentId();
       setStatusMessage(null);
       if (err instanceof PiPaymentCancelledError) {
         setCancelledNotice(PI_CANCELLED_MESSAGE);
         return;
       }
-      setError(err instanceof Error ? err.message : `Error: ${String(err)}`);
+      const msg = err instanceof Error ? err.message : `Error: ${String(err)}`;
+      setError(
+        msg.includes("404") || msg.includes("No payment found")
+          ? PI_FRESH_PAYMENT_404_MESSAGE
+          : msg
+      );
     } finally {
       setProcessing(false);
     }

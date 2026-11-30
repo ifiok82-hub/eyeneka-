@@ -1225,6 +1225,7 @@ export default function App() {
       metadata: {
         type: "gig_escrow",
         itemId: target.id,
+        gigPricePi: Number(target.pricePi.toFixed(2)),
         buyer: username || "pioneer",
       },
       escrowId,

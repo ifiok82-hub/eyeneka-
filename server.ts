@@ -4,12 +4,12 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import {
-  approvePiPayment,
   cancelPiPayment,
-  completePiPayment,
   createPaymentIntent,
   resumeServerIncompletePayments,
 } from "./api/_lib/piPlatform.ts";
+import approveHandler from "./api/pi/approve.ts";
+import completeHandler from "./api/pi/complete.ts";
 import {
   exchangePiAccessToken,
   revokeSessionFromHeader,
@@ -92,26 +92,11 @@ async function startServer() {
   });
 
   app.post("/api/pi/approve", async (req, res) => {
-    try {
-      const result = await approvePiPayment(String(req.body?.paymentId ?? ""));
-      res.status(result.status).json(result.body);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Approval request failed.";
-      res.status(500).json({ ok: false, error: message, details: message });
-    }
+    await approveHandler(req, res);
   });
 
   app.post("/api/pi/complete", async (req, res) => {
-    try {
-      const result = await completePiPayment({
-        paymentId: req.body?.paymentId,
-        txid: req.body?.txid,
-      });
-      res.status(result.status).json(result.body);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Completion request failed.";
-      res.status(500).json({ ok: false, status: "FAILED", error: message, details: message });
-    }
+    await completeHandler(req, res);
   });
 
   app.post("/api/pi/incomplete", async (_req, res) => {

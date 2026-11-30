@@ -1,3 +1,5 @@
+import { validateServerCatalogPayment } from "../_lib/productCatalog.js";
+
 export default async function handler(req: any, res: any) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
@@ -19,16 +21,12 @@ export default async function handler(req: any, res: any) {
     const rawLegacyKey = process.env.PI_API_KEY?.trim() || "";
     const envVarUsed = rawNetworkKey ? "PI_NETWORK_API_KEY" : rawLegacyKey ? "PI_API_KEY" : "NONE";
     const apiKey = rawNetworkKey || rawLegacyKey;
-    const keyFingerprint = apiKey
-      ? `${apiKey.slice(0, 4)}...${apiKey.slice(-4)} (len=${apiKey.length})`
-      : "NONE (len=0)";
 
     console.log("[EYENEKA /api/pi/complete] complete-received", {
       ts: receivedAt,
       paymentIdPrefix: idPrefix,
       hasTxid: Boolean(txid),
       envVarUsed,
-      keyFingerprint,
     });
 
     if (!paymentId || !txid) {
@@ -87,7 +85,35 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    return res.status(200).json({ ok: true, data });
+    const dtoObj = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const txObj = dtoObj.transaction as { txid?: unknown } | undefined;
+    if (typeof txObj?.txid === "string" && txObj.txid.trim() && txObj.txid.trim() !== txid) {
+      return res.status(400).json({
+        ok: false,
+        piStatus: 400,
+        error: "Submitted txid does not match Pi Platform transaction txid.",
+        details: { error: "txid_mismatch" },
+      });
+    }
+
+    const catalogCheck = validateServerCatalogPayment(data);
+    if (!catalogCheck.ok) {
+      return res.status(400).json({
+        ok: false,
+        piStatus: 400,
+        error: catalogCheck.error || "Product catalog validation failed.",
+        details: catalogCheck.details ?? data,
+      });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      piStatus: piRes.status,
+      grantIssued: true,
+      productType: catalogCheck.productType,
+      validatedAmountPi: catalogCheck.validatedAmountPi,
+      data,
+    });
   } catch (e: any) {
     const msg = e?.message || "Complete failed";
     console.error("[EYENEKA /api/pi/complete] exception", { ts: Date.now(), error: msg });
