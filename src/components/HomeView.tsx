@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  AlertCircle,
   ArrowRight,
   Award,
   BookOpen,
@@ -10,8 +11,10 @@ import {
   Globe,
   HeartPulse,
   Landmark,
+  Loader2,
   PlayCircle,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Type,
   WifiOff,
@@ -75,6 +78,9 @@ interface HomeViewProps {
   onSelectLesson: (lessonId: string) => void;
   onSelectGig: (gigId: string) => void;
   onConnectPi: () => void;
+  onRetryConnect?: () => void;
+  connectingPi?: boolean;
+  authError?: string | null;
   onRecordAdSupport: () => void;
 }
 
@@ -117,6 +123,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectLesson,
   onSelectGig,
   onConnectPi,
+  onRetryConnect,
+  connectingPi = false,
+  authError = null,
   onRecordAdSupport,
 }) => {
   const [adDone, setAdDone] = useState(false);
@@ -162,8 +171,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
       num: "01",
       title: "Connect Pi Wallet",
       done: step1Done,
-      actionLabel: step1Done ? "Connected" : "Connect Pi",
-      onClick: () => (step1Done ? onNavigate("wallet") : onConnectPi()),
+      actionLabel: step1Done ? "Connected" : connectingPi ? "Connecting..." : "Connect Pi",
+      onClick: () => {
+        if (connectingPi) return;
+        if (step1Done) {
+          onNavigate("wallet");
+        } else {
+          onConnectPi();
+        }
+      },
     },
     {
       num: "02",
@@ -275,11 +291,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
               {!piConnected && (
                 <button
                   type="button"
+                  disabled={connectingPi}
                   onClick={onConnectPi}
-                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white text-sm font-semibold hover:bg-white/15 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white text-sm font-semibold hover:bg-white/15 disabled:opacity-60 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
                 >
-                  <span>Connect Pi Wallet (SDK v2.0)</span>
-                  <ArrowRight className="w-4 h-4" />
+                  {connectingPi ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Connecting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Connect Pi Wallet (SDK v2.0)</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
               )}
 
@@ -309,6 +335,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 {isAdmin ? "Admin Tools: On" : "Admin Tools: Off"}
               </button>
             </div>
+
+            {!piConnected && !connectingPi && authError && (
+              <div
+                role="alert"
+                className="mt-3 rounded-xl bg-amber-500/15 border border-amber-400/40 p-3.5 text-xs text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-[#FFC800] shrink-0 mt-0.5" />
+                  <span className="leading-relaxed break-words">{authError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onRetryConnect ?? onConnectPi}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-[#FFC800] text-[#050507] text-xs font-bold hover:bg-[#eab800] inline-flex items-center justify-center gap-1.5 shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Real Trust Score Ring Panel */}

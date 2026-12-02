@@ -599,7 +599,7 @@ const OFFICIAL_CIRCLE_TEMPLATES: CircleTemplate[] = [
 ];
 import {
   PI_APP_REDIRECT_URL,
-  PI_SIGNIN_ERROR_MESSAGE,
+  PI_POPUP_TIMEOUT_MESSAGE,
   authenticateWithPiSdk,
   getVerifiedSessionUser,
   initPiSdk,
@@ -870,6 +870,11 @@ export default function App() {
     }
     setAuthError(null);
     setConnectingPi(true);
+    let safetyTimer: number | null = window.setTimeout(() => {
+      setConnectingPi(false);
+      setPiConnected(false);
+      setAuthError(PI_POPUP_TIMEOUT_MESSAGE);
+    }, 61000);
     try {
       const attempt = options?.fresh
         ? await retryConnectPi()
@@ -882,19 +887,36 @@ export default function App() {
         });
         return { connected: true };
       }
-      const errMsg = attempt.error ?? PI_SIGNIN_ERROR_MESSAGE;
+      setPiConnected(false);
+      setUsername("");
+      const errMsg = attempt.error ?? PI_POPUP_TIMEOUT_MESSAGE;
+      setAuthError(errMsg);
+      return { connected: false, error: errMsg };
+    } catch (err: unknown) {
+      setPiConnected(false);
+      setUsername("");
+      const errMsg =
+        err instanceof Error && err.message ? err.message : PI_POPUP_TIMEOUT_MESSAGE;
       setAuthError(errMsg);
       return { connected: false, error: errMsg };
     } finally {
+      if (safetyTimer !== null) {
+        window.clearTimeout(safetyTimer);
+        safetyTimer = null;
+      }
       setConnectingPi(false);
     }
   };
 
   const handleOpenPiConnect = async () => {
     const res = await handleEnsurePiConnected();
-    if (!res.connected) {
+    if (!res.connected && activeTab !== "home") {
       setAuthModalOpen(true);
     }
+  };
+
+  const handleRetryPiConnect = async () => {
+    await handleEnsurePiConnected({ fresh: true });
   };
 
   // Admin Publisher handler (Home)
@@ -2026,12 +2048,14 @@ export default function App() {
         onTabChange={setActiveTab}
         piConnected={piConnected}
         connectingPi={connectingPi}
+        authError={authError}
         kycVerified={kycVerified}
         username={username}
         trustScore={trustScore}
         language={language}
         unreadCount={unreadCount}
         onConnectPi={handleOpenPiConnect}
+        onRetryConnect={handleRetryPiConnect}
         onToggleNotifications={() => setNotifOpen((v) => !v)}
       />
 
@@ -2135,6 +2159,9 @@ export default function App() {
             onSelectLesson={(id) => setSelectedLessonId(id)}
             onSelectGig={(id) => setSelectedGigId(id)}
             onConnectPi={handleOpenPiConnect}
+            onRetryConnect={handleRetryPiConnect}
+            connectingPi={connectingPi}
+            authError={authError}
             onRecordAdSupport={handleRecordAdSupport}
           />
         )}

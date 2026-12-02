@@ -7,7 +7,7 @@ export const PI_SDK_NOT_FOUND_MESSAGE =
 export const PI_BROWSER_REQUIRED_MESSAGE = PI_SDK_NOT_FOUND_MESSAGE;
 export const PI_CANCELLED_MESSAGE = "Payment cancelled. No Pi was taken.";
 export const PI_POPUP_TIMEOUT_MESSAGE =
-  "Pi popup did not appear. Open via pinet.com, log into Pi, unlock Wallet, tap Connect Pi, tap Allow, then try again.";
+  "Pi popup did not appear. Open via https://eyenekaurr8852.pinet.com in Pi Browser, log into Pi, unlock Wallet, tap Connect ONCE, tap Allow.";
 export const PI_FRESH_PAYMENT_404_MESSAGE =
   "Tap Footer button again for fresh payment";
 
@@ -192,9 +192,11 @@ function isPreviewOrLocalHost(): boolean {
 }
 
 export async function initPiSdk(): Promise<boolean> {
-  if (typeof window === "undefined" || !window.Pi) {
+  const piExists = typeof window !== "undefined" && !!window.Pi;
+  console.log("Pi exists:", piExists);
+  if (!piExists || !window.Pi) {
     lastInitError = PI_SDK_NOT_FOUND_MESSAGE;
-    console.log("[EYENEKA Pi] Pi.init result: window.Pi undefined");
+    console.log("Pi.init failed:", PI_SDK_NOT_FOUND_MESSAGE);
     return false;
   }
   if (isPreviewOrLocalHost() && !isRealPiBrowserEnvironment()) {
@@ -221,12 +223,12 @@ export async function initPiSdk(): Promise<boolean> {
       );
       alreadyInit = true;
       lastInitError = null;
-      console.log("[EYENEKA Pi] Pi.init result: success (version 2.0)");
+      console.log("Pi.init done");
       return true;
     } catch (err) {
       const msg = err instanceof Error && err.message ? err.message : String(err);
       lastInitError = msg;
-      console.log("[EYENEKA Pi] Pi.init result: error", msg);
+      console.log("Pi.init failed:", msg);
       return false;
     } finally {
       initInFlight = null;
@@ -486,7 +488,10 @@ export async function resumeIncompletePayments(): Promise<number> {
 export async function authenticateWithPiSdk(options?: {
   fresh?: boolean;
 }): Promise<PiAuthAttempt> {
-  if (typeof window === "undefined" || !window.Pi) {
+  const piExists = typeof window !== "undefined" && !!window.Pi;
+  console.log("Pi exists:", piExists);
+  if (!piExists || !window.Pi) {
+    console.log("authenticate failed:", PI_SDK_NOT_FOUND_MESSAGE);
     return {
       success: false,
       result: null,
@@ -521,22 +526,33 @@ export async function authenticateWithPiSdk(options?: {
   authInFlight = (async (): Promise<PiAuthAttempt> => {
     const sdkReady = await initPiSdk();
     if (!sdkReady || !window.Pi) {
+      const initErr = lastInitError || PI_SDK_NOT_FOUND_MESSAGE;
+      console.log("authenticate failed:", initErr);
       return {
         success: false,
         result: null,
-        error: lastInitError || PI_SDK_NOT_FOUND_MESSAGE,
+        error: initErr,
       };
     }
 
+    let timeoutTimer: number | null = null;
     try {
-      console.log("[EYENEKA Pi] Calling Pi.authenticate(['username','payments']) first (no blocking fetch before)...");
-      const auth = await withTimeout(
+      console.log("authenticate started");
+      const authPromise = Promise.resolve(
         window.Pi.authenticate(PI_AUTH_SCOPES, (incomplete) => {
           void handleIncompletePayment(incomplete);
-        }),
-        PI_WALLET_TIMEOUT_MS,
-        () => new AuthTimeoutError(PI_POPUP_TIMEOUT_MESSAGE)
+        })
       );
+      authPromise.catch(() => {
+        // Avoid unhandled rejection if timeout settles first
+      });
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timeoutTimer = window.setTimeout(() => {
+          reject(new AuthTimeoutError(PI_POPUP_TIMEOUT_MESSAGE));
+        }, PI_WALLET_TIMEOUT_MS);
+      });
+
+      const auth = await Promise.race([authPromise, timeoutPromise]);
 
       const accessToken = typeof auth?.accessToken === "string" ? auth.accessToken.trim() : "";
       const sdkUsername =
@@ -546,6 +562,7 @@ export async function authenticateWithPiSdk(options?: {
       const sdkUid = typeof auth?.user?.uid === "string" ? auth.user.uid.trim() : "";
 
       if (!accessToken && !sdkUsername) {
+        console.log("authenticate failed:", PI_SIGNIN_ERROR_MESSAGE);
         return {
           success: false,
           result: null,
@@ -559,8 +576,10 @@ export async function authenticateWithPiSdk(options?: {
         username: sdkUsername || "Pioneer",
       };
 
-      // Fire-and-forget App Studio & backend login verification AFTER Pi.authenticate succeeds.
-      // Never block Pi.createPayment or show red error boxes if App Studio fails.
+      console.log("authenticate success username:", inMemoryUser.username);
+
+      // Fire-and-forget App Studio verification AFTER Pi.authenticate succeeds.
+      // Never runs before Pi.authenticate, never blocks payment, never sets error UI.
       if (accessToken) {
         void verifyAppStudioLoginNonBlocking(accessToken);
         void exchangeAccessTokenForSession(accessToken)
@@ -573,7 +592,6 @@ export async function authenticateWithPiSdk(options?: {
           });
       }
 
-      console.log("[EYENEKA Pi] Pi.authenticate succeeded:", inMemoryUser.username);
       return {
         success: true,
         result: {
@@ -586,10 +604,12 @@ export async function authenticateWithPiSdk(options?: {
       };
     } catch (err) {
       paymentScopeAuthenticated = false;
-      console.log("[EYENEKA Pi] Pi.authenticate error:", err);
+      inMemoryUser = null;
+      inMemorySessionToken = null;
+      console.log("authenticate failed:", err);
       const isTimeout = err instanceof AuthTimeoutError;
       const rawErr =
-        err instanceof Error && err.message ? err.message : PI_SIGNIN_ERROR_MESSAGE;
+        err instanceof Error && err.message ? err.message : PI_POPUP_TIMEOUT_MESSAGE;
       return {
         success: false,
         result: null,
@@ -597,6 +617,9 @@ export async function authenticateWithPiSdk(options?: {
         timedOut: isTimeout,
       };
     } finally {
+      if (timeoutTimer !== null) {
+        window.clearTimeout(timeoutTimer);
+      }
       authInFlight = null;
     }
   })();

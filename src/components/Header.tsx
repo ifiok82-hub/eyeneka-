@@ -1,5 +1,5 @@
 import React from "react";
-import { Bell, ShieldCheck, Wallet } from "lucide-react";
+import { Bell, Loader2, RotateCcw, ShieldCheck, Wallet } from "lucide-react";
 import { LanguageName, TabKey } from "../types";
 import { getCopy } from "../lib/i18n";
 import { TrustRing } from "./TrustRing";
@@ -9,12 +9,14 @@ interface HeaderProps {
   onTabChange: (tab: TabKey) => void;
   piConnected: boolean;
   connectingPi?: boolean;
+  authError?: string | null;
   kycVerified: boolean;
   username: string;
   trustScore: number;
   language: LanguageName;
   unreadCount: number;
   onConnectPi: () => void;
+  onRetryConnect?: () => void;
   onToggleNotifications: () => void;
 }
 
@@ -25,12 +27,14 @@ export const Header: React.FC<HeaderProps> = ({
   onTabChange,
   piConnected,
   connectingPi = false,
+  authError = null,
   kycVerified,
   username,
   trustScore,
   language,
   unreadCount,
   onConnectPi,
+  onRetryConnect,
   onToggleNotifications,
 }) => {
   const copy = getCopy(language);
@@ -106,7 +110,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             disabled={connectingPi}
-            onClick={onConnectPi}
+            onClick={authError && !piConnected ? (onRetryConnect ?? onConnectPi) : onConnectPi}
             className={`min-h-[44px] px-3.5 sm:px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFC800] disabled:opacity-70 ${
               piConnected
                 ? "bg-white/10 text-white border border-white/15 hover:bg-white/15"
@@ -123,8 +127,13 @@ export const Header: React.FC<HeaderProps> = ({
               </>
             ) : connectingPi ? (
               <>
-                <Wallet className="w-4 h-4 shrink-0" />
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                 <span>Connecting...</span>
+              </>
+            ) : authError ? (
+              <>
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>Retry</span>
               </>
             ) : (
               <>
