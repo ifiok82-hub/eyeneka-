@@ -139,8 +139,9 @@ export function validateServerCatalogPayment(
     }
 
     case "certificate": {
-      const isOfficial = !itemId || itemId.startsWith("official-");
-      if (isOfficial) {
+      const isBuiltinStarter =
+        !itemId || (itemId.startsWith("official-") && !itemId.startsWith("official-l-"));
+      if (isBuiltinStarter) {
         const expected = SERVER_PRODUCT_CATALOG.certificate.defaultAmountPi;
         if (!amountsMatch(amount, expected, 0.001)) {
           return {
